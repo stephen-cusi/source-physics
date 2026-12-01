@@ -100,10 +100,6 @@ protected:
 
     IVP_U_Vector<IVP_Core>	cores_of_constraint_system;
     IVP_BOOL				constraint_is_disabled[6];								// default: all IVP_FALSE
-    IVP_BOOL				local_translation_in_use;								// flag for plan B
-    IVP_Constraint			*c_local_ballsocket[IVP_CONSTRAINT_CAR_MAX_WHEELS];		// remember for plan B
-    IVP_Environment			*environment;
-    int						psis_left_for_plan_B;									// internal countdown for deactivating plan B
     IVP_FLOAT				max_delta_speed;										// max delta speed allowed for constraint system inner movements
 };
 

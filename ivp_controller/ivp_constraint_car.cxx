@@ -5,9 +5,7 @@
 #include <ivp_great_matrix.hxx>
 #include <math.h>
 #include <ivu_vector.hxx>
-#include <ivp_constraint_local.hxx>
 #include <ivp_constraint_car.hxx>
-#include <ivp_template_constraint.hxx>
 
 //=============================================================================
 //
@@ -93,7 +91,6 @@ IVP_Constraint_Solver_Car::IVP_Constraint_Solver_Car( IVP_COORDINATE_INDEX right
     this->angle_sign = ( is_left_hand ) ? -1.0f : 1.0f;
 	
     this->max_delta_speed = 80.0f * 3.0f;				// greater ??
-    this->local_translation_in_use = IVP_FALSE;
 
     // constraint_is_disabled is inited in Builder.
 }
@@ -112,10 +109,6 @@ IVP_Constraint_Solver_Car::~IVP_Constraint_Solver_Car()
 		delete wheel_objects.element_at( app_nr );
     }
     
-    for ( int k = 0; k < wheel_objects.len(); k++ )
-	{
-		P_DELETE( this->c_local_ballsocket[k] );
-    }
 
     wheel_objects.clear();
 
@@ -131,8 +124,6 @@ IVP_RETURN_TYPE IVP_Constraint_Solver_Car::init_constraint_system( IVP_Environme
 																   IVP_U_Vector<IVP_Real_Object> &wheels,	
 																   IVP_U_Vector<IVP_U_Float_Point> &p_Bos )
 { 
-    environment = env;
-
     body_object = new IVP_Constraint_Car_Object( this, body, 0, NULL );
     cores_of_constraint_system.add( body->get_core() );
 
@@ -140,7 +131,6 @@ IVP_RETURN_TYPE IVP_Constraint_Solver_Car::init_constraint_system( IVP_Environme
 	{
 		wheel_objects.add( new IVP_Constraint_Car_Object( this, wheels.element_at(i), body, p_Bos.element_at( i ) ) );
 		cores_of_constraint_system.add( wheels.element_at(i)->get_core() );
-		c_local_ballsocket[i] = NULL;
     }
 
     env->get_controller_manager()->announce_controller_to_environment( this );
@@ -274,8 +264,10 @@ void IVP_Constraint_Solver_Car::do_simulation_controller( IVP_Event_Sim *es,
     IVP_DOUBLE *input_vec_ptr = this->co_matrix.desired_vector;
     IVP_ASSERT( this->co_matrix.columns == wheel_objects.len() * 2 );
 
-    int init_local_translation = 0;					// flag
-    int invalid_count= 0;							// for plan B removal
+    IVP_DOUBLE max_delta_speed_squared = max_delta_speed * max_delta_speed;
+    if (core_B->get_mass() >= 10000.0f) {
+        max_delta_speed_squared *= 2.75f;
+    }
     IVP_FLOAT delta_time = es->delta_time;
     
     // for all appendices
@@ -314,19 +306,25 @@ void IVP_Constraint_Solver_Car::do_simulation_controller( IVP_Event_Sim *es,
 	    delta_speed_vec.subtract(&next_pos_A_in_B, &next_pos_B_in_B); 
 	    delta_speed_vec.mult(inv_dtime * 1.0f);
 
-	    // difference too high?
-	    {
-		IVP_DOUBLE quad_speed = delta_speed_vec.quad_length();
-		if( quad_speed > (this->max_delta_speed*this->max_delta_speed)){
-		  invalid_count ++;
-		  // IVP_DOUBLE factor = this->max_delta_speed / delta_speed_vec.fast_real_length();
-		  // delta_speed_vec.mult(factor);
-		    psis_left_for_plan_B = 10;
-		  if(this->local_translation_in_use == IVP_FALSE){
-		    // switch to ball and socket local solution
-		    init_local_translation = 1;
-		    break;
-		  }
+	    if (delta_speed_vec.quad_length() > max_delta_speed_squared) {
+		// Limit the wheel correction and keep solving the coupled chassis matrix.
+		delta_speed_vec.subtract(&cur_pos_A_in_B, &next_pos_B_in_B);
+		delta_speed_vec.mult(inv_dtime);
+		if (delta_speed_vec.normize() == IVP_OK) {
+		    delta_speed_vec.mult(0.25f * max_delta_speed);
+		} else {
+		    delta_speed_vec.set_to_zero();
+		}
+
+		core_A->speed.set_to_zero();
+		core_A->speed_change.set_to_zero();
+
+		if (core_B->current_speed + core_B->max_surface_rot_speed < 0.0001f) {
+		    IVP_U_Quat wheel_rotation;
+		    IVP_U_Point wheel_position;
+		    app->real_object->get_quat_world_f_object_AT(&wheel_rotation, &wheel_position);
+		    m_world_f_B->vmult4(&next_pos_B_in_B, &wheel_position);
+		    app->real_object->beam_object_to_new_position(&wheel_rotation, &wheel_position, IVP_TRUE);
 		}
 	    }
 	}
@@ -340,60 +338,6 @@ void IVP_Constraint_Solver_Car::do_simulation_controller( IVP_Event_Sim *es,
 	(*input_vec_ptr++) = delta_speed_vec.k[x_idx];
 	(*input_vec_ptr++) = delta_speed_vec.k[z_idx];	
     }
-
-    if(invalid_count == 0 && (this->local_translation_in_use==IVP_TRUE)){
-      // switch back to regular translation
-	psis_left_for_plan_B--;
-	if (psis_left_for_plan_B <0){
-	      int app_nr;
-	      for(app_nr=0; app_nr< wheel_objects.len(); app_nr++){
-		P_DELETE(this->c_local_ballsocket[app_nr]);
-		this->c_local_ballsocket[app_nr] = NULL;
-	      }
-	      this->local_translation_in_use = IVP_FALSE;
-	      IVP_IF(1){
-		printf("plan B deactivated.\n");
-	      }
-	}
-    }
-    
-    if(init_local_translation==IVP_TRUE){
-	IVP_IF(1){
-	    printf("plan B activated.\n");
-	}
-
-
-#if 1
-        // appendices are too far away -> start plan B (solve problem with local constraints)
-        init_local_translation = 0;
-	int app_nr;
-	for(app_nr=0; app_nr < wheel_objects.len(); app_nr++){
-	    IVP_Constraint_Car_Object *app = wheel_objects.element_at(app_nr);
-	    
-	    IVP_U_Matrix m_core_f_object;
-	    body->real_object->calc_m_core_f_object(&m_core_f_object);
-	    const IVP_U_Matrix *pm_ws_f_Bcs;
-	    IVP_U_Matrix m_ws_f_Aos;
-	    pm_ws_f_Bcs = body->real_object->get_core()->get_m_world_f_core_PSI();
-	    app->real_object->get_m_world_f_object_AT(&m_ws_f_Aos);
-	    
-	    // fill in template
-	    IVP_U_Point anchorB_Bos, anchorB_ws, anchorB_Aos;
-	    anchorB_Bos.set(app->target_position_bs.get_position());
-	    pm_ws_f_Bcs->vmult4(&anchorB_Bos, &anchorB_ws);
-	    m_ws_f_Aos.vimult4(&anchorB_ws, &anchorB_Aos);
-	    IVP_U_Point anchorA_Aos; anchorA_Aos.set_to_zero();
-	    
-	    IVP_Template_Constraint templ;
-	    templ.set_ballsocket_tense_Ros(app->real_object, &anchorA_Aos, body->real_object, &anchorB_Aos);
-	    
-	    IVP_Environment *env = core_B->get_environment();
-	    this->c_local_ballsocket[app_nr] = env->create_constraint(&templ);
-	}
-	this->local_translation_in_use = IVP_TRUE;
-#endif
-    }
-
 
 #if 0
     {
@@ -422,36 +366,34 @@ void IVP_Constraint_Solver_Car::do_simulation_controller( IVP_Event_Sim *es,
     }
 #endif    
 
-    if(this->local_translation_in_use == IVP_FALSE){
-	/*** now push objects ***/
-	IVP_DOUBLE *res_vec_ptr = this->co_matrix.result_vector;
-	int a_cnt;
-	for( a_cnt=0; a_cnt < wheel_objects.len(); a_cnt++){
-	    IVP_Constraint_Car_Object *app = wheel_objects.element_at(a_cnt);
-	    IVP_Core *core_A = app->get_core();
-	    const IVP_U_Matrix *m_world_f_A = core_A->get_m_world_f_core_PSI();
+    /*** now push objects ***/
+    IVP_DOUBLE *res_vec_ptr = this->co_matrix.result_vector;
+    int a_cnt;
+    for( a_cnt=0; a_cnt < wheel_objects.len(); a_cnt++){
+        IVP_Constraint_Car_Object *app = wheel_objects.element_at(a_cnt);
+        IVP_Core *core_A = app->get_core();
+        const IVP_U_Matrix *m_world_f_A = core_A->get_m_world_f_core_PSI();
 
-	    //// translation push 
-	    IVP_U_Float_Point t_impulse_ws, t_impulse_bs;
-	    t_impulse_bs.k[x_idx] = res_vec_ptr[0];
-	    t_impulse_bs.k[y_idx] = 0.0f;
-	    t_impulse_bs.k[z_idx] = res_vec_ptr[1];
+        //// translation push
+        IVP_U_Float_Point t_impulse_ws, t_impulse_bs;
+        t_impulse_bs.k[x_idx] = res_vec_ptr[0];
+        t_impulse_bs.k[y_idx] = 0.0f;
+        t_impulse_bs.k[z_idx] = res_vec_ptr[1];
 
-	    m_world_f_B->vmult3(&t_impulse_bs, &t_impulse_ws);
-	    res_vec_ptr += 2;
+        m_world_f_B->vmult3(&t_impulse_bs, &t_impulse_ws);
+        res_vec_ptr += 2;
 
-	    IVP_U_Point target_position_ws;
-	    m_world_f_B->vmult4(&app->target_position_bs.vv, &target_position_ws);
+        IVP_U_Point target_position_ws;
+        m_world_f_B->vmult4(&app->target_position_bs.vv, &target_position_ws);
 
-	    // body	
-	    core_B->push_core_ws(&target_position_ws, &t_impulse_ws);
+        // body
+        core_B->push_core_ws(&target_position_ws, &t_impulse_ws);
 
-	    // appendix
-	    t_impulse_ws.mult(-1.0f);
-	    core_A->push_core_ws(&m_world_f_A->vv, &t_impulse_ws); // @@@OG use center push
-	}
-	/*** translation done ***/
+        // appendix
+        t_impulse_ws.mult(-1.0f);
+        core_A->push_core_ws(&m_world_f_A->vv, &t_impulse_ws); // @@@OG use center push
     }
+    /*** translation done ***/
 }
 
 //-----------------------------------------------------------------------------
