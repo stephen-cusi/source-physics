@@ -11,6 +11,7 @@
 #endif
 
 #include <ivu_memory.hxx>
+#include <ivu_float.hxx>
 #include <ivp_hull_manager.hxx>
 
 #include <ivp_mindist_intern.hxx>
@@ -649,6 +650,23 @@ public:
     IVP_Vector_of_Objects_128(): IVP_U_Vector<IVP_Real_Object>( (void **)&elem_buffer[0],128 ){;};
 };
 
+static bool bounds_fit_ov_tree(const IVP_U_Point &center, IVP_DOUBLE radius)
+{
+    const IVP_DOUBLE limit = P_MAX_WORLD_DOUBLE;
+    // Check the exponent bits as well: this target is built with fast floating-point math.
+    const int max_exponent = PFM_LD(limit);
+    if (PFM_LD(radius) > max_exponent || radius < 0.0 || radius > limit)
+        return false;
+
+    const IVP_DOUBLE center_limit = limit - radius;
+    for (int i = 0; i < 3; ++i) {
+        const IVP_DOUBLE coordinate = center.k[i];
+        if (PFM_LD(coordinate) > max_exponent || coordinate < -center_limit || coordinate > center_limit)
+            return false;
+    }
+    return true;
+}
+
 void IVP_Mindist_Manager::recheck_ov_element(IVP_Real_Object *object){
 
     IVP_Vector_of_OV_Elements_128 colliding_elements; // for recheck_ov_element
@@ -663,6 +681,15 @@ void IVP_Mindist_Manager::recheck_ov_element(IVP_Real_Object *object){
     // check, whether old elem is still useable
     IVP_Core *core = object->get_core();
     const IVP_U_Point *object_position = core->get_position_PSI();
+    const IVP_DOUBLE hull_time = scanning_universe ? 0.0 : environment->range_manager->get_coll_range_in_world(object);
+    const IVP_DOUBLE real_check_sphere = hull_time + core->upper_limit_radius;
+    IVP_Hull_Manager *hm = object->get_hull_manager();
+    if (!bounds_fit_ov_tree(*object_position, real_check_sphere)) {
+        // Keep the last valid box and retry when the hull next advances.
+        if (hm->defer_synapse_until_hull_advances(elem, elem->hull_manager != NULL))
+            elem->hull_manager = hm;
+        return;
+    }
     
 #if 0
     const IVP_DOUBLE use_old_hull_factor = 0.5f;
@@ -682,12 +709,7 @@ void IVP_Mindist_Manager::recheck_ov_element(IVP_Real_Object *object){
 
     IVP_DOUBLE radius;
 
-    IVP_Hull_Manager *hm = object->get_hull_manager();
-
     if (!scanning_universe)	{	// check for new objects in the universe manager
-	IVP_DOUBLE hull_time = environment->range_manager->get_coll_range_in_world(object);	// distance to check
-	IVP_DOUBLE real_check_sphere = hull_time + core->upper_limit_radius;
-
 	IVP_Universe_Manager *um = environment->get_universe_manager();
 	if (um){
 	    // only ask for new objects if object can collide 
@@ -704,7 +726,6 @@ void IVP_Mindist_Manager::recheck_ov_element(IVP_Real_Object *object){
 	elem->add_to_hull_manager( hm, real_hull_time );	    // insert into event queue
 	
     } else {	// recursive call by IVP_Universe_Manager, use minimal radius
-	IVP_DOUBLE real_check_sphere = core->upper_limit_radius;
 	radius = environment->ov_tree_manager->insert_ov_element( elem, real_check_sphere, real_check_sphere, NULL);
 	IVP_DOUBLE real_hull_time =   P_DOUBLE_EPS;	// recheck as soon as possible because it's not checked now
 	elem->add_to_hull_manager( hm, real_hull_time );	    // insert into event queue

@@ -54,6 +54,10 @@ public:
 	return (IVP_BOOL) (counter>0);
     }
 
+    bool has_valid_min_elem() const {
+        return counter != 0 && first_element < malloced_size;
+    }
+
     IVP_U_MINLIST_FIXED_POINT find_min_value(){
 		return min_value;
 	}

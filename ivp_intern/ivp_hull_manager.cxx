@@ -26,6 +26,19 @@ IVP_Hull_Manager_Base::~IVP_Hull_Manager_Base(){
     IVP_ASSERT( ! sorted_synapses.has_elements() );
 }
 
+bool IVP_Hull_Manager::defer_synapse_until_hull_advances(IVP_Listener_Hull *syn, bool already_scheduled)
+{
+    if ( !is_finite_hull_value(hull_value_next_psi) || hull_value_next_psi > IVP_U_MINLIST_MAXVALUE )
+        return false;
+
+    // A threshold equal to the horizon will not expire again in this pass.
+    if ( already_scheduled )
+        update_lazy_synapse(syn, last_vpsi_time, 0.0);
+    else
+        insert_lazy_synapse(syn, last_vpsi_time, 0.0);
+    return true;
+}
+
 void IVP_Hull_Manager::delete_hull_manager(){
     while ( sorted_synapses.has_elements() ){
 	IVP_Listener_Hull *syn = (IVP_Listener_Hull *)sorted_synapses.find_min_elem();

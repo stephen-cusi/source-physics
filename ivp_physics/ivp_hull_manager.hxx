@@ -16,6 +16,8 @@ class IVP_Listener_Hull;
 
 
 class IVP_Hull_Manager: public IVP_Hull_Manager_Base {
+    static inline bool is_finite_hull_value(IVP_FLOAT value);
+    inline bool get_expired_synapse_time(IVP_FLOAT &syn_val);
 
     void reset_times();		// reset all values to zero, needed to avoid float overflow
 public:
@@ -45,6 +47,7 @@ public:
     inline void update_synapse(IVP_Listener_Hull *syn, IVP_Time t_now, IVP_DOUBLE delta_valid_hull_time);
     inline void update_lazy_synapse(IVP_Listener_Hull *syn, IVP_Time t_now, IVP_DOUBLE delta_valid_hull_time);
     inline void remove_synapse(IVP_Listener_Hull *syn);
+    bool defer_synapse_until_hull_advances(IVP_Listener_Hull *syn, bool already_scheduled);
 
   IVP_FLOAT get_angular_hull_time(IVP_Time current_time){
      return (current_time - last_vpsi_time) * (gradient - center_gradient) + ( hull_value_last_vpsi - hull_center_value_last_vpsi);

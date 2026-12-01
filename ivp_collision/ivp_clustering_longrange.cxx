@@ -350,6 +350,10 @@ IVP_BOOL IVP_OV_Tree_Manager::box_overlaps_with_box(const IVP_OV_Node *largenode
 
 IVP_OV_Node *IVP_OV_Tree_Manager::find_smallest_box(const IVP_OV_Node *master_node, const IVP_OV_Node *sub_node) const
 {
+    if ( master_node->data.rasterlevel == sub_node->data.rasterlevel ) {
+        return (IVP_OV_Node *)master_node;
+    }
+
     int i;
     int rasterlevel_diff = (master_node->data.rasterlevel-1) - sub_node->data.rasterlevel;
     for (i=0; i<master_node->children.len(); i++) {
@@ -728,25 +732,19 @@ IVP_DOUBLE IVP_OV_Tree_Manager::insert_ov_element(IVP_OV_Element *element,
 	// new element will now fit (somewhere) into our tree
 	// ---------------------------------------------------
 
-	// new root cube is on same level as new node --> both are the same
-	if ( this->root->data.rasterlevel == new_node->data.rasterlevel ) {
-	    this->root->elements.add(element);
-	    element->node = this->root;
-	
+	IVP_OV_Node *smallest_node = find_smallest_box(this->root, new_node);
+	// Containment at the same level implies identical grid coordinates.
+	if ( smallest_node->data.rasterlevel == new_node->data.rasterlevel ) {
+	    // Expansion may have indexed the node after the first lookup.
+	    if ( !this->hash_table->find_node(smallest_node) ) {
+		this->hash_table->add_node(smallest_node);
+	    }
+	    smallest_node->elements.add(element);
+	    element->node = smallest_node;
 	    P_DELETE(new_node);
-	    new_node = this->root; // necessary for e.g. finding the collision partners (see below)
-
+	    new_node = smallest_node; // use the retained node to find collision partners below
 	} else {
-
-	// insert new node into existing tree
 	    this->hash_table->add_node(new_node);
-	    
-	    // search for the smallest box in one of the branches that completely embraces
-	    // the new box
-	    IVP_OV_Node *smallest_node;
-	    smallest_node = find_smallest_box(this->root, new_node);
-
-	    // now we can insert our new node (i.e. subbox) into our tree
 	    connect_boxes(smallest_node, new_node);
 	}
     }
