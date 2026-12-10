@@ -51,15 +51,28 @@ IVP_Cluster_Manager::IVP_Cluster_Manager(IVP_Environment *env)
 
 void IVP_Cluster_Manager::fire_event_object_deleted(IVP_Event_Object *event_obj)
 {
-    IVP_Object_Callback_Table *obj_table;
     IVP_Real_Object *ro = event_obj->real_object;
-    obj_table = this->obj_callback_hash->find_table(ro);
-    if ( obj_table != NULL ) {
-	int i;
-	for (i=obj_table->listeners.len()-1; i>=0; i--) {
-	    IVP_Listener_Object *lis = obj_table->listeners.element_at(i);
-	    lis->event_object_deleted(event_obj);
-	    if (i>0 && !obj_callback_hash->find_table(ro)) break;	// object deleted
+    IVP_Object_Callback_Table *obj_table = this->obj_callback_hash->find_table(ro);
+    if (!obj_table) return;
+
+    const int listener_count = obj_table->listeners.len();
+    if (listener_count == 1) {
+	obj_table->listeners.element_at(0)->event_object_deleted(event_obj);
+	return;
+    }
+
+    // A listener may remove several entries or destroy the table during the callback.
+    // Keep reverse registration order and check that each saved listener is still registered.
+    IVP_U_Vector<IVP_Listener_Object> pending(listener_count);
+    for (int i = listener_count - 1; i >= 0; --i) {
+	pending.install(obj_table->listeners.element_at(i));
+    }
+    for (int i = 0; i < pending.len(); ++i) {
+	obj_table = this->obj_callback_hash->find_table(ro);
+	if (!obj_table) break;
+	IVP_Listener_Object *listener = pending.element_at(i);
+	if (obj_table->listeners.index_of(listener) >= 0) {
+	    listener->event_object_deleted(event_obj);
 	}
     }
 }
@@ -350,7 +363,9 @@ void IVP_Cluster_Manager::remove_listener_object(IVP_Real_Object *real_object, I
     IVP_Object_Callback_Table *obj_table;
     obj_table = this->obj_callback_hash->find_table(real_object);
     if ( obj_table != NULL ) {
-	obj_table->listeners.remove(listener);
+	const int index = obj_table->listeners.index_of(listener);
+	if (index < 0) return;
+	obj_table->listeners.remove_at(index);
 	if ( obj_table->listeners.len() == 0 ) {
 	    this->obj_callback_hash->remove_table(real_object);
 	    delete obj_table;
