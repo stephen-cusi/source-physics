@@ -290,6 +290,10 @@ bool IVP_Contact_Point::friction_force_local_constraint_2d_wheel( IVP_Core *core
 		IVP_Solver_Core_Reaction sc_body;
 		sc_body.init_reaction_solver_translation_ws( solver->body_object->get_core(), NULL, info->contact_point_ws, &span_v_1, NULL, NULL );
 		p_body = sc_body.m_velocity_ds_f_impulse_ds.get_elem( 0, 0 );
+		// A frozen chassis has zero inverse mass and inertia. Its wheels
+		// can still touch the world. Use ordinary contact friction here.
+		if ( p_body <= 0.0f )
+			return false;
 		body_vel = sc_body.delta_velocity_ds.k[0];
 	}
 	

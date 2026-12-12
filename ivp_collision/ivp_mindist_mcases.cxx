@@ -64,7 +64,9 @@ IVP_MRC_TYPE IVP_Mindist_Minimize_Solver::p_minimize_PF(const IVP_Compact_Edge *
 	    min_edge = e;
 	}
     }
-    IVP_ASSERT(min_edge);
+    // Invalid distances can leave all three candidates unselected.
+    if ( !min_edge )
+        return IVP_MRC_ILLEGAL;
     return p_minimize_PK( P, min_edge, m_cache_P, m_cache_F);   // s val in range
 }
 
@@ -130,7 +132,9 @@ IVP_MRC_TYPE IVP_Mindist_Minimize_Solver::p_minimize_BF(IVP_Cache_Ball *m_cache_
 	    min_edge = e;
 	}
     }
-    IVP_ASSERT(min_edge);
+    // Invalid distances can leave all three candidates unselected.
+    if ( !min_edge )
+        return IVP_MRC_ILLEGAL;
     return p_minimize_BK( m_cache_B, min_edge, m_cache_F);
 }
 

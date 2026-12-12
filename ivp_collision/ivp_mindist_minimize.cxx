@@ -191,6 +191,9 @@ IVP_MRC_TYPE IVP_Mindist::recalc_invalid_mindist()
 	recalc_result = IVP_MDRR_INTRUSION;
 	
 	switch(res){
+	case IVP_MRC_ILLEGAL:
+	    // No usable feature for this step. Avoid pushing along a stale normal.
+	    return res;
 	case IVP_MRC_BACKSIDE:{
 	    // find best triangle on opposite of convex object
 	    mms.pierce_mindist();
@@ -235,6 +238,9 @@ IVP_MRC_TYPE IVP_Mindist::recalc_mindist()
 	recalc_result = IVP_MDRR_INTRUSION;
 	
 	switch(res){
+	case IVP_MRC_ILLEGAL:
+	    // No usable feature for this step. Avoid pushing along a stale normal.
+	    return res;
 	case IVP_MRC_BACKSIDE:{
 #ifdef IVP_MINDIST_BEHAVIOUR_DEBUG	    
 	    IVP_ASSERT(this->detect_collision(synapse[0]->to_poly()->get_ivp_polygon()->tetras,
